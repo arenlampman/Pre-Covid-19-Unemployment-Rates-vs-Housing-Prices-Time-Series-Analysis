@@ -1,0 +1,236 @@
+---
+title: "An Analysis of Correlation between pre-Covid-19 Unemployment Rates and Housing Prices"
+author: "Aren Lampman"
+format: pdf
+editor: visual
+echo: false
+geometry: 
+- bottom=0.5in
+- top=0.5in
+- left=1in
+- right=1in
+header-includes: 
+- \usepackage{setspace}
+- \doublespacing
+---
+
+## Introduction
+
+This report will analyze the relationship between the U.S. unemployment rate and U.S. house price index from 1991-2025. The U.S. unemployment rate data([Unemployment Data](https://data.bls.gov/pdq/SurveyOutputServlet)) records monthly unemployment rates for individuals age 16+ while the U.S. house price index([Housing Data](https://www.fhfa.gov/data/hpi/datasets?tab=monthly-data)) includes the monthly national price index for housing, starting from January 1st 1991 (index 100). We primarily seek to determine if a significant correlation exists between the housing index and unemployment rates through the pre-Covid-19 disaster years and determine the most significant time lags. Finally, we will build an ARIMA model that appropriately models the relationship between the housing and employment data.\
+
+An initial plot of both data sets is given below. Notice that both graphs display a significant "shock" around the start of the Covid-19 Pandemic, especially with regard to the unemployment rate. The rate of the upward trend of the housing index observations also appears to increase around this time.\
+
+```{r}
+#| include: false
+# Import needed packages.
+library(lubridate)
+library(tidyverse)
+library(readxl)
+library(tseries)
+library(astsa)
+library(forecast)
+```
+
+```{r}
+# Import and clean data, removing data descriptions and title rows.
+unemployment <- read_excel("Unemployment Rate 1991-2025.xlsx")
+housing <- read_excel("House Price Index 1991 - 2025.xlsx")
+
+# Format unemployment data by putting months as rows.
+unemployment_clean <- unemployment %>% pivot_longer(
+  cols = -Year,
+  names_to = "Month",
+  values_to = "Unemployment_Rate"
+) %>% 
+  
+  # Add a "date" object to the unemployment data.
+  mutate(
+  Date = as.POSIXct(mdy(paste(Month, "1", Year, sep = "-")))
+) %>%
+  
+  select(Date, Unemployment_Rate)
+
+# Remove missing data from both data sets.
+colnames(housing) <- c("Date", "Index")
+housing <- housing[-418, ]
+unemployment_clean <- unemployment_clean[-418, ]
+
+# Extract the unemployment rates and housing index values as time series objects.
+time_unemp <- 
+  ts(unemployment_clean$Unemployment_Rate, start = c(1991, 1), frequency = 12)
+time_housing <- 
+  ts(housing$Index, start = c(1991, 1), frequency = 12)
+```
+
+
+```{r}
+# Plot both time series data.
+par(mfrow = c(2,1), mar = c(3,4,3,1))
+plot.ts(time_unemp, 
+        main = "Monthly Unemployment Rates: 1991 - 2025", 
+        ylab = "Unemployment")
+
+plot.ts(time_housing, 
+        main = "Monthly Housing Index Relative to January 1991", 
+        ylab = "Housing Index")
+```
+
+To better see the necessity of splitting the datasets at the start of the Covid-19 pandemic, we removed the trend present in both datasets:
+
+```{r}
+# De-trend both datasets.
+diff_housing <- diff(time_housing)
+diff_unemp <- diff(time_unemp)
+
+# Plot the de-trended data.
+par(mfrow = c(2,1), mar = c(3, 4, 1, 2))
+plot.ts(diff_housing, 
+        ylab = "Housing Index")
+
+plot.ts(diff_unemp, 
+        ylab = "Unemployment")
+```
+
+From the plot, attention should be directed to the unemployment rate dataset, where the spike around 2020 suggests a significant outlier observation. A large index spike is also present in the de-trended housing index data, supporting this conclusion and motivating our analysis on a subset of the data from January 1st, 1999 - December 1st, 2019.\
+
+## Methods
+In our investigation, we primarily relied on time series statistical methods to analyze a correlation between the data sets: we used differencing techniques and an examination of the autocorrelation functions and partial autocorrelation functions of both differenced data sets to help determine if a splitting of the data sets would be necessary to maintain the overall underlying relationship between unemployment rates and housing prices. Plots showing cross-correlation between unemployment rates and housing prices were utilized for both the entire data set and the pre-Covid-19 data subset to demonstrate an overshadowing of the process by the pandemic outlier observations.\
+
+To analyze the strength of the correlation, we relied on constructing an ARIMA model with appropriate values based on found correlation coefficients and correlation plots. We then used the principles of hypothesis testing to determine which coefficients were statistically significant in the model and refit a final model based on these results. An examination of the AIC and BIC information criteria values were used to select the final model. Finally, model validity was determined by conducting various diagnostic tests, including: an examination of the autocorrelation of residuals, analysis of the standardized residuals timeplot and Q-Q plot, and performing the Ljung-Box test.\
+
+In utilizing these methods, we assumed that both datasets are autocorrelated so we could utilize time series analysis techniques and fit an ARIMA model. For model fitting, as multiple significant time dependencies were detected between both variables in the filtered data, we also assumed that housing and unemployment were most statistically significant at lags of 2 and 6 months. These assumptions were necessary to analyze the global relationship between both variables without being influenced by major single events, which is not the aim of this study, and avoid overfitting the final model.\
+
+## Results
+This data analysis found that a significant correlation does exist between pre-Covid-19 unemployment rates and housing prices, and that the Covid-19 pandemic greatly shifted the relationship observed between both variables. Our examination of cross-correlations on the entire time range (1991 - 2025) and on a pre-Covid-19 timeframe (1991 - 2019) found that the correlation structure is significantly different if we split the timeframe of observations. These results are primarily indicated by the cross-correlation plots:
+
+```{r}
+# Plot the cross-correlation function for the unfiltered data.
+par(mfrow = c(2,1), mar = c(3, 4, 3, 1))
+ccf(diff_housing,
+    diff_unemp, 
+    ylab = "CCF", 
+    main = "Housing vs Unemployment CCF Plot",
+    lag.max = 36)
+
+# Plot the cross-correlation function for the filtered (pre-Covid) data.
+pre_covid_unemp <- window(diff_unemp, end = c(2019, 12))
+pre_covid_housing <- window(diff_housing, end = c(2019, 12))
+ccf(pre_covid_housing, 
+    pre_covid_unemp, 
+    ylab = "CCF", 
+    main = "Pre-Covid Housing vs Unemployment CCF Plot", 
+    lag.max = 36)
+```
+
+Notice that the absence of data from 2020 - 2025 results in a drastic correlation shift between both timeframes. Across the entire timeframe, housing prices are significantly correlated with unemployment rates at a lag of 1 month. However, ignoring the Covid-19 data, an underlying correlation structure is uncovered, with statistically significant correlations between housing prices and unemployment rates present at all time lags between $\pm 1.5$ years which do not appear under the full timeframe.\
+
+Using this result, we found that housing prices most significantly impact unemployment rates approximately two and six months into the future and that this correlation is negative. That is, an increase in the housing price index resulted in a decrease in unemployment rates. Our initial choice of these lag values is based on observing the correlation values of the filtered data:
+
+
+```{r}
+# Obtain significant housing index lag values.
+house1 <- stats::lag(pre_covid_housing, -1)
+house2 <- stats::lag(pre_covid_housing, -2)
+house3 <- stats::lag(pre_covid_housing, -3)
+house4 <- stats::lag(pre_covid_housing, -4)
+house5 <- stats::lag(pre_covid_housing, -5)
+house6 <- stats::lag(pre_covid_housing, -6)
+house7 <- stats::lag(pre_covid_housing, -7)
+house8 <- stats::lag(pre_covid_housing, -8)
+
+# Verify correlation between housing index and unemployment lag values.
+cov_matrix_col <- cor(cbind(pre_covid_unemp, 
+          house1, 
+          house2, 
+          house3, 
+          house4, 
+          house5, 
+          house6, 
+          house7, 
+          house8), use = "complete.obs")[-1, 1]
+
+# Obtain a data frame of correlation between unemployment and housing by housing
+# lag value.
+unemp_cov <- as.data.frame(cov_matrix_col)
+colnames(unemp_cov) <- c("Pre-Covid Unemployment Correlation")
+rownames(unemp_cov) <- c("House Lag -1", 
+                         "House Lag -2",
+                         "House Lag -3",
+                         "House Lag -4",
+                         "House Lag -5",
+                         "House Lag -6",
+                         "House Lag -7",
+                         "House Lag -8")
+unemp_cov
+```
+As two month and six month lag intervals of housing index values exhibited the greatest correlation with pre-Covid unemployment rates, we chose these to fit a linear model of the data. However, the error terms displayed significant correlation, with autocorrelation plots of the errors indicative of an AR(6) process. This motivated modeling the data using an ARIMA model, with the following results:
+
+```{r}
+#| include: false
+# Combine pre-Covid unemployment rates and the most significant housing index
+# lag values.
+social <- ts.intersect(pre_covid_unemp, house2, house6)
+
+# Fit an AR(6) time series model.
+fit <- sarima(social[ , 1], 6, 0, 0, xreg = social[ , 2:3], details = FALSE)
+```
+
+```{r}
+# Obtain a summary table of the fitted model for analysis.
+summary_table <- as.data.frame(fit$t.table)
+IC_table <- as.data.frame(fit$ICs)
+colnames(IC_table) <- "Value"
+
+summary_table
+```
+Notice that the two and six month lagged housing data observations are statistically significant ($p = 0.0240$ and $p = 0.0105$, respectively), along with the two, three, five, and six month lagged unemployment data. Note the associated parameter estimates as well, specifically the negative coefficients for the housing data, indicating a negative correlation between housing prices and unemployment rates. 
+
+## Discussion
+To proceed with the analysis and model selection, we needed to assume that the unemployment and housing data exhibited autocorrelation. To confirm this assumption is valid, we consulted the pre-Covid correlation function outputs:
+
+```{r}
+# Obtain a plot of pre-Covid unemployment rate and housing index autocorrelation
+# and partial autocorrelation functions.
+par(mfrow = c(2,2), mar = c(3,2,4,3))
+acf(pre_covid_unemp, 
+    xlab = "Lag", 
+    ylab = "ACF", 
+    main = "Pre-Covid Unemployment ACF")
+pacf(pre_covid_unemp, 
+     xlab = "Lag", 
+     ylab = "PACF",
+     main = "Pre-Covid Unemployment PACF")
+acf(pre_covid_housing, 
+    xlab = "Lag", 
+    ylab = "ACF", 
+    main = "Pre-Covid Housing ACF")
+pacf(pre_covid_housing, 
+     xlab = "Lag", 
+     ylab = "PACF", 
+     main = "Pre-Covid Housing PACF")
+```
+
+Notice from the plot that the individual housing and unemployment observations show evidence of autocorrelation, demonstrated by the significant lag spikes, especially for the housing data. This supported our use of fitting an ARIMA model. On evaluating our model, we first consulted the following diagnostic plots:
+
+```{r}
+# Obtain a diagnostic plot of the fitted model to analyze the validity of
+# assumptions concerning normality of errors, constant variance, and uncorrelated
+# errors.
+restrict <- 
+  capture.output(fit <- sarima(social[ , 1], 6, 0, 0, xreg = social[ , 2:3]))
+
+```
+
+The standardized residual plot and correlation function plot of the residuals both indicate that the errors follow a white noise process (no extreme statistically significant spikes and apparent constant variance). The Q-Q plot also supports our assumption that the errors of the fitted model are Gaussian white noise. Finally, the Ljung-Box test shows no statistically significant residual lag values, designating that the errors are uncorrelated. These diagnostics suggest that the fitted model predictors capture all the relevant information of the unemployment rates. \
+
+As a final evaluation method, we compared the AIC and BIC values of our ARIMA model to that of the initial ordinary least squares model. Our final model AIC value decreased to -1.10143 from the AIC value -1.10123 of the least squares fit. Similarly, the BIC value decreased from -0.97762 to -0.98906. These decreases also support the selection of this final ARIMA model. 
+
+## Conclusion
+In conclusion, this analysis on 1991 - 2019 housing and unemployment data finds that there exists a significant negative correlation between pre-Covid housing prices and unemployment rates. Specifically, our model finds that a one unit increase in the housing index results in a 0.0311 decrease in unemployment rate after two months and a 0.0352 decrease after six months. These time lag values of two and six months are found to be the most significant predictors of unemployment rates.\
+
+The analysis also finds that housing price index values of time lags two, three, five, and six months prior are statistically significant predictors for the current housing price index. Finally, we also determined that there is statistically significant correlation structure changes between pre- and post-Covid housing data.\
+
+However, as the modeling process is limited to pre-Covid housing data, justified by the significant change in correlation structure added by Covid-era housing data, the scope of inference is limited to past housing data and should not be used to conduct predictive studies on future relationships between housing prices and unemployment rates, nor should it be used to justify statements regarding associations between housing and unemployment from 2020 - 2026. \
+
+A possible future avenue of research involves considering the post-Covid era correlation between housing prices and unemployment rates. A comparison of both individual models can then be attempted in an effort to quantify the magnitude of impact the Covid pandemic had on the shift in this relationship. One can also use any newly developed model to make predictions on future housing/unemployment levels. However, such a procedure might be limited, as there is a drastic reduction in available monthly data from 2020 - 2026 compared to 1991 - 2019. Thus, the significance of results may be inflated or underestimated. 
+
